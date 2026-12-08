@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-labelledby="title desc">
+  <title id="title">Automotive search system architecture</title>
+  <desc id="desc">The user interface calls the search API. The API coordinates the terminology service, embedding service and immutable search release. An offline release pipeline builds the artifacts.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#526581"/></marker>
+    <style>
+      .bg{fill:#f4f7fb}.title{font:700 29px sans-serif;fill:#17273f}.sub{font:16px sans-serif;fill:#53657b}
+      .box{stroke-width:2;rx:14}.ui{fill:#e9f8ef;stroke:#27915c}.api{fill:#e8f0ff;stroke:#386ac3}.model{fill:#f2ecff;stroke:#8055b8}.data{fill:#fff6dd;stroke:#c08a20}
+      .label{font:700 20px sans-serif;fill:#1b2b40}.copy{font:15px sans-serif;fill:#40536a}.flow{fill:none;stroke:#526581;stroke-width:3;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="620"/>
+  <text class="title" x="45" y="52">Architecture: separate relevance from fitment</text>
+  <text class="sub" x="45" y="82">Runtime calls are solid arrows; the release pipeline publishes a matched artifact bundle.</text>
+  <rect class="box ui" x="45" y="155" width="205" height="105"/><text class="label" x="65" y="190">Search UI</text><text class="copy" x="65" y="217">Query, vehicle,</text><text class="copy" x="65" y="240">filters and results</text>
+  <rect class="box api" x="330" y="145" width="300" height="125"/><text class="label" x="350" y="180">Search API</text><text class="copy" x="350" y="207">Parse and resolve vehicle</text><text class="copy" x="350" y="230">Validate, filter, rank, paginate</text><text class="copy" x="350" y="253">Assign evidence-based status</text>
+  <path class="flow" d="M250 207 H320"/>
+  <rect class="box model" x="790" y="100" width="350" height="93"/><text class="label" x="810" y="135">Terminology service (optional)</text><text class="copy" x="810" y="163">Correction and clarification proposals</text>
+  <rect class="box model" x="790" y="225" width="350" height="93"/><text class="label" x="810" y="260">Embedding service</text><text class="copy" x="810" y="288">Product phrase to query vector</text>
+  <path class="flow" d="M630 180 H700 V146 H780"/><path class="flow" d="M630 235 H700 V271 H780"/>
+  <rect class="box data" x="330" y="360" width="440" height="142"/><text class="label" x="350" y="396">Immutable search release</text><text class="copy" x="350" y="423">Catalog, vector index and product rows</text><text class="copy" x="350" y="447">Vehicle/configuration mappings and links</text><text class="copy" x="350" y="471">Ranker, policy, manifests and model identity</text>
+  <path class="flow" d="M480 270 V350"/>
+  <rect class="box ui" x="815" y="385" width="325" height="105"/><text class="label" x="835" y="420">Offline release pipeline</text><text class="copy" x="835" y="447">Build, validate, pin and publish</text><text class="copy" x="835" y="470">catalog, models and indexes</text>
+  <path class="flow" d="M815 438 H780"/>
+  <text class="sub" x="45" y="570">Illustrative topology: private service boundaries and infrastructure are deployment choices, not a production guarantee.</text>
+</svg>

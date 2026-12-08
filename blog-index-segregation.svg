@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="760" viewBox="0 0 1400 760" role="img" aria-labelledby="title desc">
+  <title id="title">Search data and index segregation</title>
+  <desc id="desc">Product text is encoded into one product vector index. Vehicle and application records build separate vehicle and configuration lookup structures that restrict candidate rows. Product payload, ranking features, and facets use aligned release data.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#526581"/></marker>
+    <style>
+      .bg{fill:#f4f7fb}.title{font:700 29px sans-serif;fill:#17273f}.sub{font:16px sans-serif;fill:#53657b}
+      .box{stroke-width:2;rx:14}.source{fill:#e9f8ef;stroke:#27915c}.model{fill:#f2ecff;stroke:#8055b8}.data{fill:#fff6dd;stroke:#c08a20}.api{fill:#e8f0ff;stroke:#386ac3}
+      .label{font:700 19px sans-serif;fill:#1b2b40}.copy{font:15px sans-serif;fill:#40536a}.flow{fill:none;stroke:#526581;stroke-width:3;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect class="bg" width="1400" height="760"/>
+  <text class="title" x="40" y="52">Index segregation: one release, distinct responsibilities</text>
+  <text class="sub" x="40" y="82">Conceptual inputs only: source, provider, and physical input filenames are intentionally unspecified.</text>
+  <rect class="box source" x="40" y="130" width="290" height="100"/><text class="label" x="60" y="167">Product and variant data</text><text class="copy" x="60" y="194">Text, IDs, attributes, price</text>
+  <rect class="box source" x="40" y="285" width="290" height="100"/><text class="label" x="60" y="322">Vehicle and application data</text><text class="copy" x="60" y="349">Families, configs, product links</text>
+  <rect class="box model" x="420" y="130" width="270" height="100"/><text class="label" x="440" y="167">Pinned encoder</text><text class="copy" x="440" y="194">Product text to aligned vectors</text>
+  <rect class="box data" x="790" y="115" width="325" height="120"/><text class="label" x="810" y="151">Shared Lucene HNSW</text><text class="copy" x="810" y="179">One product-vector index</text><text class="copy" x="810" y="203">Vector row to product identity</text>
+  <rect class="box data" x="440" y="285" width="355" height="125"/><text class="label" x="460" y="321">Vehicle / application lookups</text><text class="copy" x="460" y="349">Family and configuration identities</text><text class="copy" x="460" y="375">CSR family to candidate vector rows</text>
+  <rect class="box data" x="440" y="475" width="355" height="125"/><text class="label" x="460" y="511">Payload and ranking structures</text><text class="copy" x="460" y="539">Product rows, lexical features, IDs</text><text class="copy" x="460" y="565">Filter attributes and facet inputs</text>
+  <rect class="box api" x="965" y="340" width="375" height="170"/><text class="label" x="985" y="376">Search API replica</text><text class="copy" x="985" y="404">Resolve vehicle; restrict candidates</text><text class="copy" x="985" y="430">Retrieve, filter, rank, hydrate</text><text class="copy" x="985" y="456">Check application evidence; paginate</text><text class="copy" x="985" y="482">All structures bound to one release</text>
+  <path class="flow" d="M330 180 H410"/><path class="flow" d="M690 180 H780"/><path class="flow" d="M330 335 H430"/><path class="flow" d="M120 230 V255 H20 V537 H430"/><path class="flow" d="M1115 175 H1165 V330"/><path class="flow" d="M795 347 H955"/><path class="flow" d="M795 537 H900 V475 H955"/>
+  <text class="sub" x="40" y="679">Vehicle scope uses row eligibility, not a separately trained model or a separate HNSW index per vehicle.</text>
+  <text class="sub" x="40" y="708">Offline and online encoders must share identity and preprocessing; no semantic score is fitment proof.</text>
+</svg>

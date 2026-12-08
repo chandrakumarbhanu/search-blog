@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="780" viewBox="0 0 1400 780" role="img" aria-labelledby="title desc">
+  <title id="title">Illustrative scalable automotive search deployment</title>
+  <desc id="desc">The release pipeline publishes pinned artifacts. Search API replicas each load the same read-only search indexes and call independently scalable private embedding and optional terminology services. A protected front door routes clients to the API.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#526581"/></marker>
+    <style>
+      .bg{fill:#f4f7fb}.title{font:700 29px sans-serif;fill:#17273f}.sub{font:16px sans-serif;fill:#53657b}
+      .box{stroke-width:2;rx:14}.edge{fill:#e9f8ef;stroke:#27915c}.api{fill:#e8f0ff;stroke:#386ac3}.model{fill:#f2ecff;stroke:#8055b8}.data{fill:#fff6dd;stroke:#c08a20}
+      .label{font:700 19px sans-serif;fill:#1b2b40}.copy{font:15px sans-serif;fill:#40536a}.flow{fill:none;stroke:#526581;stroke-width:3;marker-end:url(#arrow)}
+      .dash{stroke-dasharray:8 6}
+    </style>
+  </defs>
+  <rect class="bg" width="1400" height="780"/>
+  <text class="title" x="40" y="52">Deployment: separate scaling with release affinity</text>
+  <text class="sub" x="40" y="82">Illustrative target; replica counts, autoscaling policies, and production readiness require measurement.</text>
+  <rect class="box edge" x="45" y="165" width="220" height="105"/><text class="label" x="65" y="201">Protected front door</text><text class="copy" x="65" y="228">Browser / client and UI</text><text class="copy" x="65" y="251">Identity and access</text>
+  <rect class="box api" x="370" y="120" width="360" height="185"/><text class="label" x="390" y="156">Search API replica pool</text><text class="copy" x="390" y="184">Resolve, retrieve, filter, rank</text><text class="copy" x="390" y="208">Each replica loads a full local index</text><text class="copy" x="390" y="232">Read-only, same release and cursor key</text><text class="copy" x="390" y="267">Readiness gates and bounded concurrency</text>
+  <path class="flow" d="M265 215 H360"/>
+  <rect class="box model" x="950" y="100" width="385" height="90"/><text class="label" x="970" y="135">Embedding service pool</text><text class="copy" x="970" y="163">Pinned encoder / authenticated transport</text>
+  <rect class="box model" x="950" y="230" width="385" height="90"/><text class="label" x="970" y="265">Terminology SLM pool (optional)</text><text class="copy" x="970" y="293">Interpretation only / private service</text>
+  <path class="flow" d="M730 165 H845 V145 H940"/><path class="flow" d="M730 255 H845 V275 H940"/>
+  <rect class="box data" x="45" y="465" width="300" height="125"/><text class="label" x="65" y="501">Offline build and validation</text><text class="copy" x="65" y="529">Snapshot, vectors, indexes</text><text class="copy" x="65" y="553">Provenance, policy, canary</text>
+  <rect class="box data" x="455" y="465" width="400" height="125"/><text class="label" x="475" y="501">Immutable release storage</text><text class="copy" x="475" y="529">Pinned snapshot, index, model, policy</text><text class="copy" x="475" y="553">Manifest generations and digests</text>
+  <rect class="box data" x="965" y="465" width="370" height="125"/><text class="label" x="985" y="501">Replica initialization</text><text class="copy" x="985" y="529">Download, validate, mount read-only</text><text class="copy" x="985" y="553">Fail readiness on mismatched artifacts</text>
+  <path class="flow" d="M345 525 H445"/><path class="flow" d="M855 525 H955"/><path class="flow dash" d="M1150 465 V370 H550 V315"/>
+  <text class="sub" x="45" y="680">Solid arrows show calls or publication; dashed arrow shows verified materialization before an API replica serves.</text>
+  <text class="sub" x="45" y="709">Model serving must use the same release identity as the API and its vectors; no distributed index shards are implied.</text>
+</svg>

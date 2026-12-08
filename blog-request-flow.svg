@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="990" viewBox="0 0 1200 990" role="img" aria-labelledby="title desc">
+  <title id="title">Request component and decision flow</title>
+  <desc id="desc">A request is parsed into product and vehicle paths, optional terminology and embedding feed candidate retrieval, while vehicle indexes constrain candidates. Eligible candidates are scored, grouped, paginated and labeled with fitment evidence.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#526581"/></marker>
+    <style>
+      .bg{fill:#f4f7fb}.title{font:700 29px sans-serif;fill:#17273f}.sub{font:16px sans-serif;fill:#53657b}
+      .box{stroke-width:2;rx:13}.api{fill:#e8f0ff;stroke:#386ac3}.model{fill:#f2ecff;stroke:#8055b8}.scope{fill:#e9f8ef;stroke:#27915c}.out{fill:#fff6dd;stroke:#c08a20}
+      .label{font:700 18px sans-serif;fill:#1b2b40}.copy{font:15px sans-serif;fill:#40536a}.flow{fill:none;stroke:#526581;stroke-width:3;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="990"/>
+  <text class="title" x="45" y="50">Component flow: one search request</text>
+  <text class="sub" x="45" y="80">Vehicle/configuration identifiers constrain eligibility; they are not embedded as product text.</text>
+  <rect class="box api" x="300" y="112" width="600" height="74"/><text class="label" x="600" y="143" text-anchor="middle">1. Validate request and protect exact identifiers</text><text class="copy" x="600" y="167" text-anchor="middle">Keep original query; separate product and vehicle intent</text>
+  <rect class="box model" x="55" y="245" width="475" height="105"/><text class="label" x="292" y="280" text-anchor="middle">2A. Product interpretation</text><text class="copy" x="292" y="306" text-anchor="middle">Optional validated terminology correction</text><text class="copy" x="292" y="330" text-anchor="middle">Product phrase → matching encoder → vector</text>
+  <rect class="box scope" x="670" y="245" width="475" height="105"/><text class="label" x="907" y="280" text-anchor="middle">2B. Vehicle resolution</text><text class="copy" x="907" y="306" text-anchor="middle">Year / make / model and supported qualifiers</text><text class="copy" x="907" y="330" text-anchor="middle">Catalog lookups → vehicle and config scope</text>
+  <path class="flow" d="M460 186 V215 H292 V235"/><path class="flow" d="M740 186 V215 H907 V235"/>
+  <rect class="box api" x="190" y="400" width="820" height="94"/><text class="label" x="600" y="435" text-anchor="middle">3. Retrieve bounded candidate rows</text><text class="copy" x="600" y="463" text-anchor="middle">Lucene HNSW uses product vector; vehicle index supplies allowed rows</text>
+  <path class="flow" d="M292 350 V380 H410 V390"/><path class="flow" d="M907 350 V380 H790 V390"/>
+  <rect class="box scope" x="190" y="535" width="820" height="92"/><text class="label" x="600" y="570" text-anchor="middle">4. Validate hard eligibility and filters</text><text class="copy" x="600" y="598" text-anchor="middle">Configuration links, product / variant links, brand, price and attributes</text>
+  <path class="flow" d="M600 494 V525"/>
+  <rect class="box model" x="190" y="668" width="820" height="92"/><text class="label" x="600" y="703" text-anchor="middle">5. Score, group and order eligible results</text><text class="copy" x="600" y="731" text-anchor="middle">Semantic similarity + lexical relevance; ranking cannot create fitment</text>
+  <path class="flow" d="M600 627 V658"/>
+  <rect class="box out" x="190" y="800" width="820" height="106"/><text class="label" x="600" y="835" text-anchor="middle">6. Paginate and explain</text><text class="copy" x="600" y="863" text-anchor="middle">Results, fitment evidence, interpretation, approximate counts / facets</text><text class="copy" x="600" y="887" text-anchor="middle">Continuation tokens preserve the bounded ranked window</text>
+  <path class="flow" d="M600 760 V790"/>
+</svg>
