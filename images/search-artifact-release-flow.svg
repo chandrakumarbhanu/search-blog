@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1640" viewBox="0 0 1100 1640" role="img" aria-labelledby="title description">
+  <title id="title">Search model training, index release, and catalog refresh decisions</title>
+  <desc id="description">Catalog product text makes synthetic training pairs for the documented contrastive encoder. Catalog products are embedded with the selected pinned encoder. Vehicle application data builds separate eligibility indexes. A matched immutable artifact release is served. Catalog text changes require vector and Lucene refresh, vehicle link changes require eligibility-index refresh, and model retraining is conditional on measured relevance drift and judged evaluation.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M1,1 L11,6 L1,11 Z" fill="#334155"/>
+    </marker>
+    <style>
+      .bg { fill: #f8fafc; }
+      .title { font: 700 28px Arial, sans-serif; fill: #152238; }
+      .sub { font: 16px Arial, sans-serif; fill: #475569; }
+      .section { font: 700 16px Arial, sans-serif; fill: #334155; letter-spacing: 1px; }
+      .node-title { font: 700 17px Arial, sans-serif; }
+      .copy { font: 14px Arial, sans-serif; }
+      .card-copy { font: 14px Arial, sans-serif; }
+      .box { stroke-width: 2.5; rx: 14; }
+      .source { fill: #fff4cc; stroke: #9a6700; }
+      .data { fill: #e8f1ff; stroke: #2457a7; }
+      .train { fill: #f1eaff; stroke: #7048a8; }
+      .release { fill: #e2f5e9; stroke: #238636; }
+      .runtime { fill: #dff3f3; stroke: #147d82; }
+      .decision { fill: #edf2f7; stroke: #526174; }
+      .warn { fill: #fff8e6; stroke: #c28a12; }
+      .flow { fill: none; stroke: #334155; stroke-width: 3; marker-end: url(#arrow); }
+      .branch { fill: none; stroke: #64748b; stroke-width: 2.5; marker-end: url(#arrow); }
+      .connector { fill: none; stroke: #64748b; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect class="bg" x="0" y="0" width="1100" height="1640"/>
+  <text class="title" x="48" y="46">Model Training, Index Release, and Catalog Change Decisions</text>
+  <text class="sub" x="48" y="75">Catalog refresh is routine release work; encoder retraining is conditional on measured relevance need.</text>
+
+  <text class="section" x="48" y="112">1 · PRODUCT LANGUAGE → TRAINING / VECTOR SPACE</text>
+  <rect class="box source" x="70" y="132" width="960" height="82"/>
+  <text class="node-title" x="550" y="166" text-anchor="middle" fill="#3d2b00">Catalog product rows and descriptive text</text>
+  <text class="copy" x="550" y="193" text-anchor="middle" fill="#3d2b00">title · description · brand · category · active catalog snapshot</text>
+  <path class="flow" d="M550 214 V238"/>
+
+  <rect class="box data" x="70" y="247" width="960" height="102"/>
+  <text class="node-title" x="550" y="282" text-anchor="middle" fill="#102a56">Build positive query/product text pairs</text>
+  <text class="copy" x="550" y="311" text-anchor="middle" fill="#102a56">synthetic query: up to 8 normalized title tokens · target: title + description + brand + category (up to 2,000 chars)</text>
+  <text class="copy" x="550" y="337" text-anchor="middle" fill="#102a56">catalog-generated training; not customer-query history or fitment labels</text>
+  <path class="flow" d="M550 349 V373"/>
+
+  <rect class="box train" x="70" y="382" width="960" height="116"/>
+  <text class="node-title" x="550" y="417" text-anchor="middle" fill="#2d174a">Fine-tune a SentenceTransformer encoder · 384 dimensions</text>
+  <text class="copy" x="550" y="446" text-anchor="middle" fill="#2d174a">default starting model: all-MiniLM-L6-v2 · MultipleNegativesRankingLoss + AdamW</text>
+  <text class="copy" x="550" y="474" text-anchor="middle" fill="#2d174a">in-batch product targets are negatives · training recipe alone is not relevance validation</text>
+  <path class="flow" d="M550 498 V522"/>
+
+  <rect class="box train" x="70" y="531" width="960" height="90"/>
+  <text class="node-title" x="550" y="566" text-anchor="middle" fill="#2d174a">Select the evaluated, pinned encoder for this release</text>
+  <text class="copy" x="550" y="595" text-anchor="middle" fill="#2d174a">encode every catalog product with these same weights; align each vector to vector_ids.txt</text>
+  <path class="flow" d="M550 621 V645"/>
+
+  <rect class="box data" x="70" y="654" width="960" height="90"/>
+  <text class="node-title" x="550" y="689" text-anchor="middle" fill="#102a56">Build product retrieval and ranking indexes</text>
+  <text class="copy" x="550" y="718" text-anchor="middle" fill="#102a56">Lucene HNSW + row-aligned vectors/IDs + lexical documents + ranker artifacts</text>
+
+  <text class="section" x="48" y="784">2 · VEHICLE APPLICATIONS → SEPARATE ELIGIBILITY DATA</text>
+  <rect class="box source" x="70" y="804" width="430" height="82"/>
+  <text class="node-title" x="285" y="838" text-anchor="middle" fill="#3d2b00">Vehicle/configuration links</text>
+  <text class="copy" x="285" y="865" text-anchor="middle" fill="#3d2b00">product application IDs + vehicle records</text>
+  <rect class="box data" x="600" y="804" width="430" height="82"/>
+  <text class="node-title" x="815" y="838" text-anchor="middle" fill="#102a56">Vehicle CSR + config lookups</text>
+  <text class="copy" x="815" y="865" text-anchor="middle" fill="#102a56">base vehicle → eligible rows; exact config checks</text>
+  <path class="flow" d="M500 845 H590"/>
+
+  <text class="section" x="48" y="932">3 · VALIDATE AND RELEASE ONE MATCHED SNAPSHOT</text>
+  <rect class="box release" x="70" y="952" width="960" height="102"/>
+  <text class="node-title" x="550" y="987" text-anchor="middle" fill="#12351f">Immutable, versioned search release</text>
+  <text class="copy" x="550" y="1016" text-anchor="middle" fill="#12351f">catalog + encoder + vectors/IDs + Lucene + vehicle/config + variants + ranking + manifests</text>
+  <text class="copy" x="550" y="1042" text-anchor="middle" fill="#12351f">validate hashes, row alignment, encoder/vector identity, application indexes, and provenance</text>
+  <path class="connector" d="M550 744 V760 H35 V925 H550"/>
+  <path class="connector" d="M815 886 V925 H550"/>
+  <path class="flow" d="M550 925 V942"/>
+
+  <path class="flow" d="M550 1054 V1080 H310 V1097"/>
+  <path class="flow" d="M550 1080 H790 V1097"/>
+  <rect class="box runtime" x="120" y="1105" width="380" height="72"/>
+  <text class="node-title" x="310" y="1136" text-anchor="middle" fill="#10484b">Java Search API</text>
+  <text class="copy" x="310" y="1161" text-anchor="middle" fill="#10484b">retrieval + eligibility + scoring + pagination</text>
+  <rect class="box runtime" x="600" y="1105" width="380" height="72"/>
+  <text class="node-title" x="790" y="1136" text-anchor="middle" fill="#10484b">Embedding service</text>
+  <text class="copy" x="790" y="1161" text-anchor="middle" fill="#10484b">same pinned 384-D encoder weights</text>
+
+  <text class="section" x="48" y="1224">4 · WHEN CATALOG DATA CHANGES — REFRESH INDEX OR RETRAIN?</text>
+  <rect class="box decision" x="45" y="1245" width="320" height="278"/>
+  <text class="node-title" x="205" y="1281" text-anchor="middle" fill="#263445">Product text / products change</text>
+  <text class="card-copy" x="70" y="1319" fill="#263445">
+    <tspan x="70" dy="0">Keep the pinned encoder unless</tspan>
+    <tspan x="70" dy="24">relevance evaluation calls for a new one.</tspan>
+    <tspan x="70" dy="34">Re-encode the full selected catalog</tspan>
+    <tspan x="70" dy="24">with the same weights and rebuild</tspan>
+    <tspan x="70" dy="24">Lucene, IDs, and row-aligned artifacts.</tspan>
+    <tspan x="70" dy="34">A new vector space requires all vectors</tspan>
+    <tspan x="70" dy="24">and HNSW to be rebuilt together.</tspan>
+  </text>
+
+  <rect class="box decision" x="390" y="1245" width="320" height="278"/>
+  <text class="node-title" x="550" y="1281" text-anchor="middle" fill="#263445">Vehicle links / configs change</text>
+  <text class="card-copy" x="415" y="1319" fill="#263445">
+    <tspan x="415" dy="0">Rebuild vehicle/config lookup and</tspan>
+    <tspan x="415" dy="24">CSR eligibility data, then validate</tspan>
+    <tspan x="415" dy="24">against the same catalog/vector rows.</tspan>
+    <tspan x="415" dy="34">No encoder retraining is needed:</tspan>
+    <tspan x="415" dy="24">fitment scope is structured application</tspan>
+    <tspan x="415" dy="24">data, not learned semantic knowledge.</tspan>
+    <tspan x="415" dy="34">Missing links need source-data repair,</tspan>
+    <tspan x="415" dy="24">not embedding fine-tuning.</tspan>
+  </text>
+
+  <rect class="box warn" x="735" y="1245" width="320" height="278"/>
+  <text class="node-title" x="895" y="1281" text-anchor="middle" fill="#684a0c">Relevance drift is measured</text>
+  <text class="card-copy" x="760" y="1319" fill="#4a3b1b">
+    <tspan x="760" dy="0">Collect representative judged queries,</tspan>
+    <tspan x="760" dy="24">train a challenger, and compare with</tspan>
+    <tspan x="760" dy="24">the current encoder and lexical baseline.</tspan>
+    <tspan x="760" dy="34">Adopt only if held-out relevance gates</tspan>
+    <tspan x="760" dy="24">improve without unacceptable regressions.</tspan>
+    <tspan x="760" dy="34">Then re-encode every product and rebuild</tspan>
+    <tspan x="760" dy="24">Lucene; pin and release as one unit.</tspan>
+  </text>
+
+  <text class="sub" x="550" y="1580" text-anchor="middle">Catalog refresh is not automatically model retraining. Product vectors must match their exact encoder release.</text>
+</svg>
