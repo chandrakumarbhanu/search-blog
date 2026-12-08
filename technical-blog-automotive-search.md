@@ -322,14 +322,6 @@ or filtered requests. An accepted rewrite may trigger another search pass.
 Low-confidence, ambiguous, or invalid interpretations must not become
 unqualified corrections or fitment claims.
 
-There is a practical cost: when configured, the terminology call is
-synchronous on the eligible request path. A small non-production sequential
-probe observed about 8–9 seconds for SLM responses and about 9 seconds for
-vehicle-plus-product searches through a local port-forward. This is diagnostic,
-not a production benchmark or percentile guarantee. Measure end-to-end and
-per-stage latency under representative load, including queues and cold starts,
-before setting an SLO; assess safe caching or a faster model without weakening
-interpretation safeguards.
 
 ### 3. Encode product language and retrieve candidates
 
