@@ -1,0 +1,980 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Building Automotive Search That Separates Relevance from Fitment</title><style>
+@page { size: Letter; margin: 0.65in; }
+body { font-family: Arial, Helvetica, sans-serif; color: #222; font-size: 10.5pt; line-height: 1.42; }
+h1 { font-size: 24pt; line-height: 1.15; margin-top: 0; }
+h2 { font-size: 18pt; margin-top: 22pt; border-bottom: 1px solid #bbb; padding-bottom: 4pt; }
+h3 { font-size: 14pt; margin-top: 16pt; }
+figure { page-break-inside: avoid; margin: 14pt 0; }
+figure img { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+figcaption { color: #555; font-size: 9pt; text-align: center; margin-top: 5pt; }
+blockquote { border-left: 4px solid #58a; margin: 10pt 0; padding: 7pt 12pt; background: #f4f7fa; }
+table { border-collapse: collapse; width: 100%; margin: 12pt 0; font-size: 8.5pt; }
+th, td { border: 1px solid #aaa; padding: 5pt; vertical-align: top; }
+th { background: #e9eff5; } pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f5f5f5; border: 1px solid #ddd; padding: 8pt; font-size: 8pt; page-break-inside: avoid; }
+code { font-family: Consolas, monospace; }
+</style></head><body><p>---</p>
+<h1>Building Automotive Search That Separates Relevance from Fitment</h1>
+<p><strong>Medium-ready publication document</strong></p>
+<p>---</p>
+<p><em>A technical walkthrough of semantic retrieval, vehicle-aware filtering, and evidence-based fitment.</em></p>
+<p>An automotive parts query often contains several questions at once: “What part</p>
+<p>does the customer mean?”, “Which vehicle are they working on?”, and “Does this</p>
+<p>part actually apply to that vehicle?” Treating these as one semantic similarity</p>
+<p>problem is risky. A brake pad may be an excellent text match and still be the</p>
+<p>wrong part for a particular engine, trim, or brake system.</p>
+<p>This article describes a non-production search architecture that keeps those</p>
+<p>decisions separate. A sentence encoder helps retrieve relevant products;</p>
+<p>structured catalog relationships constrain eligibility; and the API explains</p>
+<p>how much fitment evidence is available.</p>
+<blockquote><strong>Scope and anonymization.</strong> Infrastructure names, URLs, artifact names, and</blockquote>
+<blockquote>identifiers in illustrative examples are fictional. No catalog or vehicle-data</blockquote>
+<blockquote>source is specified or supplied; the schemas define the required shape, not a</blockquote>
+<blockquote>feed, dataset, or standards implementation. The screenshots are redacted</blockquote>
+<blockquote>captures of real non-production UI tests: their queries, filter selections,</blockquote>
+<blockquote>displayed counts, and messages are observed, not fictional. They are not</blockquote>
+<blockquote>evidence of physical fitment.</blockquote>
+<blockquote>The system described is a trial, not a production-readiness or fitment-accuracy</blockquote>
+<blockquote>certification.</blockquote>
+<h2>The design in one picture</h2>
+<figure><img src="images/blog-system-architecture.svg" alt="System architecture showing the UI, API, terminology and embedding services, search artifacts, and offline release pipeline."><figcaption>System architecture showing the UI, API, terminology and embedding services, search artifacts, and offline release pipeline.</figcaption></figure>
+<p>The runtime has four principal responsibilities:</p>
+<ol><li><strong>The UI</strong> submits product text and refinements, then presents products,</li></ol>
+<p>   filters, interpretation, and fitment notices.</p>
+<ol><li><strong>The search API</strong> validates the request, protects exact identifiers,</li></ol>
+<p>   resolves vehicle context against catalog records, retrieves candidates,</p>
+<p>   applies constraints, ranks, groups, paginates, and formats the response.</p>
+<ol><li><strong>The embedding service</strong> maps the product phrase to the same vector space</li></ol>
+<p>   as precomputed catalog vectors. This helps identify relevant product</p>
+<p>   language; it does not identify a vehicle or prove fitment.</p>
+<ol><li><strong>The optional terminology service</strong> proposes catalog-backed spelling and</li></ol>
+<p>   terminology interpretations. The API validates any proposed rewrite and</p>
+<p>   retains control of the search and fitment decisions.</p>
+<p>The offline release pipeline builds the catalog snapshot, vector and lookup</p>
+<p>indexes, and associated metadata as a matched, immutable release. It is not</p>
+<p>invoked as part of each search request.</p>
+<h2>Architecture components: what matters and why</h2>
+<p>The diagram groups several internal structures into an “immutable search</p>
+<p>release.” They perform different jobs; none should be mistaken for a single</p>
+<p>all-purpose model. The table traces their inputs, outputs, and contribution.</p>
+<table><thead><tr><th>Component</th><th>Input → output</th><th>Why it matters</th><th>Boundary</th></tr></thead>
+<tbody><tr><td>UI and protected entry point</td><td>Customer text and selected filters → search request; API response → product cards and explanations.</td><td>Makes vehicle context, filters, alternatives, and uncertainty visible. An authenticated entry point can restrict who reaches the trial UI.</td><td>The UI&#x27;s conversational formatting and rule-based filter extraction are not a generative search agent or a fitment verifier.</td></tr><tr><td>Search API and request parser</td><td>Request text, filter expressions, optional vehicle reference → validated query, protected identifiers, and product/vehicle intent.</td><td>It is the coordination and policy boundary: it determines which services are called and how their outputs may be used.</td><td>Parsing alone cannot establish that an engine, trim, or exact configuration is correct.</td></tr><tr><td>Vehicle resolver and configuration lookup</td><td>Recognized vehicle terms or a vehicle reference → catalog base-vehicle IDs and related configurations.</td><td>Connects customer vehicle wording to structured identities before retrieval.</td><td>Resolution depends on the available catalog and supported parser behavior; ambiguous text must not silently become a specific configuration.</td></tr><tr><td>Product and application catalog</td><td>Product, variant, vehicle, and application records → structured lookups and response data.</td><td>Supplies identifiers, attributes, and the direct application evidence needed for fitment status.</td><td>A catalog link can be incomplete or lack restrictions. Source quality and physical compatibility remain separate concerns.</td></tr><tr><td>Vehicle eligibility index</td><td>Base-vehicle identity → allowed product/vector rows; configuration mappings → candidate application checks.</td><td>Efficiently narrows vehicle-scoped search without asking an embedding model to understand vehicle IDs.</td><td>A family-level row match is not automatically an exact-configuration fit.</td></tr><tr><td>Optional terminology SLM and reviewed terminology</td><td>Product phrase → candidate canonical term, correction, clarification, or alternatives.</td><td>Helps interpret aliases and mistakes that ordinary string matching may miss.</td><td>Proposals are catalog- and policy-validated; the service is not the vehicle resolver or fitment authority. It is optional in deployment but synchronous when invoked.</td></tr><tr><td>Product encoder</td><td>Product phrase → normalized query vector in the same space as catalog vectors.</td><td>Captures product-language similarity beyond exact token overlap and provides a semantic scoring feature.</td><td>It is neither the vehicle/fitment model nor a dedicated cross-encoder reranker. Matching model and vector identities is mandatory.</td></tr><tr><td>Lucene HNSW vector index and row mapping</td><td>Query vector and optional allowed rows → approximate candidate row IDs and similarity signals.</td><td>Avoids an exhaustive vector scan and connects retrieved vectors back to product records.</td><td>Approximate and bounded retrieval can omit relevant products; the index cannot guarantee exact totals.</td></tr><tr><td>Filter, ranking, and variant grouping</td><td>Retrieved rows plus structured constraints → eligible, scored, grouped product results.</td><td>Applies hard filters, combines semantic and lexical evidence, and selects a response product/variant.</td><td>Ranking only orders eligible candidates. It cannot grant fitment or recover candidates missing from retrieval.</td></tr><tr><td>Response, facets, and cursor</td><td>Ranked window plus request context → page, approximate facets/totals, notices, fitment labels, and continuation token.</td><td>Makes the output usable and explains its confidence and limits.</td><td>A cursor continues a bounded result window, not the entire catalog; counts are not inventory or audit totals.</td></tr><tr><td>Offline build and release pipeline</td><td>A defined catalog snapshot and model choice → validated, versioned search artifacts.</td><td>Keeps catalog rows, vector identities, indexes, policies, and serving model compatible and rollbackable.</td><td>Artifact integrity does not prove that the catalog is complete, the data rights are sufficient, or relevance improved.</td></tr></tbody>
+</table>
+<h3>Which component is most relevant?</h3>
+<p>That depends on the question being answered. There is no single “most</p>
+<p>important model” for the whole system:</p>
+<ol><li>**For safety and <code>FITS</code> claims, application data and exact-configuration</li></ol>
+<p>   validation are decisive.** The API must enforce direct product/variant links</p>
+<p>   and communicate uncertainty. If those links or required restrictions are</p>
+<p>   absent or wrong, no encoder or SLM can repair the evidence at query time.</p>
+<ol><li>**For recall and language relevance, the encoder, HNSW candidate index,</li></ol>
+<p>   and lexical ranking work together.** The encoder represents product</p>
+<p>   language, HNSW finds a bounded set of candidates, and the ranker orders</p>
+<p>   eligible candidates. An item missed by HNSW cannot be rescued downstream.</p>
+<ol><li>**For vehicle-specific results, the resolver and eligibility mappings are</li></ol>
+<p>   essential.** They establish catalog-backed scope before a result is treated</p>
+<p>   as vehicle-related. A position, brand, or price filter does not substitute</p>
+<p>   for that scope.</p>
+<ol><li>**For understandable spelling and ambiguity handling, the optional</li></ol>
+<p>   terminology service and API validation are relevant.** They can improve</p>
+<p>   interpretation, but a proposal is not an authoritative vehicle or fitment</p>
+<p>   decision. Their latency and failure behavior affect the user experience.</p>
+<ol><li>**For reproducibility and operating the system, the matched release and</li></ol>
+<p>   deployment controls are foundational.** A strong model with mismatched</p>
+<p>   vectors or stale vehicle mappings is not a coherent search release.</p>
+<p>For example, <code>2020 Honda Civic brake pads</code>, <code>Front</code>, and <code>$50 maximum</code> invokes</p>
+<p>the API to parse the request, the resolver and vehicle index to establish</p>
+<p>family scope, the encoder and HNSW to retrieve product candidates, and the</p>
+<p>filter/ranking layer to retain and order eligible results. The response layer</p>
+<p>then reports <code>MAY_FIT</code> because year/make/model alone is not an exact</p>
+<p>configuration. If the optional terminology service is not called, the other</p>
+<p>responsibilities still remain necessary.</p>
+<h2>Data contracts: define the shape, not the source</h2>
+<p>The following is a <strong>conceptual schema</strong>, not the physical database schema,</p>
+<p>an ingestion specification, or a claim that data is available. Field names and</p>
+<p>examples are illustrative; real implementations must validate types,</p>
+<p>relationships, market applicability, ownership, permissions, and quality.</p>
+<table><thead><tr><th>Entity</th><th>Conceptual fields</th><th>Purpose</th></tr></thead>
+<tbody><tr><td>Product</td><td><code>product_id</code>, <code>sku</code>, <code>part_number</code>, <code>title</code>, <code>description</code>, <code>brand</code>, <code>category</code>, <code>price</code>, <code>attributes</code></td><td>Product identification, retrieval text, display and filters.</td></tr><tr><td>Product variant</td><td><code>variant_id</code>, <code>product_id</code>, <code>sku</code>, <code>attributes</code></td><td>A sellable variant associated with a product family. Preserve its own application evidence.</td></tr><tr><td>Base vehicle</td><td><code>base_vehicle_id</code>, <code>year</code>, <code>make</code>, <code>model</code></td><td>Identify a vehicle family independently of product wording.</td></tr><tr><td>Vehicle configuration</td><td><code>config_id</code>, <code>base_vehicle_id</code>, <code>engine</code>, <code>submodel</code>, <code>body_style</code>, <code>other_qualifiers</code></td><td>Distinguish configurations within a vehicle family when catalog data supports them.</td></tr><tr><td>Application</td><td><code>product_or_variant_id</code>, <code>config_id</code>, <code>position</code>, <code>notes</code>, <code>restrictions</code></td><td>Link the <strong>specific returned product or variant</strong> to a configuration and preserve application qualifications.</td></tr><tr><td>Search release</td><td><code>release_id</code>, <code>catalog_version</code>, <code>encoder_id</code>, <code>vector_identity</code>, <code>index_identity</code>, <code>checksums</code></td><td>Bind catalog rows, model, indexes and policy into a reproducible release.</td></tr></tbody>
+</table>
+<p>For example, the following records use invented IDs and only illustrate</p>
+<p>relationships. They do not assert that a real vehicle accepts a real part:</p>
+<pre><code class="language-json">{
+  &quot;product&quot;: {
+    &quot;product_id&quot;: &quot;DEMO-100&quot;,
+    &quot;sku&quot;: &quot;DEMO-100&quot;,
+    &quot;part_number&quot;: &quot;EXAMPLE-001&quot;,
+    &quot;title&quot;: &quot;Ceramic Brake Pad Set&quot;,
+    &quot;brand&quot;: &quot;Example Parts&quot;,
+    &quot;category&quot;: &quot;Brake Pads&quot;,
+    &quot;price&quot;: {&quot;amount&quot;: 39.99, &quot;currency&quot;: &quot;USD&quot;},
+    &quot;attributes&quot;: {&quot;quality_rating&quot;: &quot;4&quot;, &quot;position&quot;: &quot;front&quot;}
+  },
+  &quot;base_vehicle&quot;: {
+    &quot;base_vehicle_id&quot;: &quot;VEHICLE-DEMO-1&quot;,
+    &quot;year&quot;: 2020,
+    &quot;make&quot;: &quot;Honda&quot;,
+    &quot;model&quot;: &quot;Civic&quot;
+  },
+  &quot;configuration&quot;: {
+    &quot;config_id&quot;: &quot;CONFIG-DEMO-1&quot;,
+    &quot;base_vehicle_id&quot;: &quot;VEHICLE-DEMO-1&quot;,
+    &quot;engine&quot;: &quot;2.0L&quot;,
+    &quot;submodel&quot;: &quot;Sport&quot;,
+    &quot;body_style&quot;: &quot;hatchback&quot;
+  },
+  &quot;application&quot;: {
+    &quot;product_or_variant_id&quot;: &quot;DEMO-100&quot;,
+    &quot;config_id&quot;: &quot;CONFIG-DEMO-1&quot;,
+    &quot;position&quot;: &quot;front&quot;,
+    &quot;notes&quot;: [],
+    &quot;restrictions&quot;: []
+  }
+}</code></pre>
+<p>In a real integration, an application link must come from an appropriate</p>
+<p>authoritative process. The schema alone does not establish a source, license,</p>
+<p>accuracy, completeness, availability, pricing, or current compatibility.</p>
+<h2>Models: what is trained, served, and trusted</h2>
+<p>The implementation has distinct model roles; “the model” is not a single</p>
+<p>repository of product and vehicle data.</p>
+<table><thead><tr><th>Model or component</th><th>Inputs and output</th><th>Use and limits</th></tr></thead>
+<tbody><tr><td>Sentence embedding encoder</td><td>Product text offline, or the isolated product phrase at request time → normalized 384-dimensional vector.</td><td>Captures product-language similarity for retrieval and scoring. It does not contain authoritative vehicle applications, check restrictions, or decide fitment.</td></tr><tr><td>Optional terminology SLM</td><td>Query plus supplied automotive terminology → proposed canonical terms, corrections, ambiguity and alternatives.</td><td>Helps interpret language, but its proposals require catalog and policy validation. Vehicle candidates are hypotheses, not configuration IDs or fitment evidence.</td></tr><tr><td>Optional character-level intent veto</td><td>A proposed spelling edit and its context → veto decision.</td><td>A separate experimental safeguard for certain edits, not the terminology SLM and not a vehicle resolver. Its synthetic prototype is not production-approved.</td></tr><tr><td>Linear ranking policy</td><td>Eligible candidate signals such as semantic and lexical evidence → ordering score.</td><td>A scoring policy, not a generative model or a guarantee of application. The default event feature weights are zero, not evidence of a behavior-trained ranker.</td></tr></tbody>
+</table>
+<h3>Encoder choice, training, and inference</h3>
+<p>The documented full-catalog training recipe defaults to the</p>
+<p><code>sentence-transformers/all-MiniLM-L6-v2</code> sentence encoder; the starting</p>
+<p>checkpoint can be overridden. It constructs synthetic query/target pairs:</p>
+<p>the query is derived from the first eight normalized product-title tokens;</p>
+<p>the target combines title, description, brand, and category. It uses</p>
+<p><code>MultipleNegativesRankingLoss</code>, so other targets in the same batch act as</p>
+<p>negatives. The reference defaults are one epoch, batch size 16, and AdamW at</p>
+<p><code>2e-5</code>. These are a reproducible baseline, not recommended universal</p>
+<p>hyperparameters. Vehicle and application records are not training examples.</p>
+<p>The deployed canary accepts a pinned 384-dimensional encoder identity. A</p>
+<p>weight hash alone does <strong>not</strong> prove which recipe or dataset produced it; the</p>
+<p>trainer default is not proof of that deployed checkpoint&#x27;s ancestry. Bind the</p>
+<p>exact weights, tokenizer, configuration, preprocessing, catalog rows, and</p>
+<p>vector-generation job with independently trusted provenance.</p>
+<p>Offline, encode every product text using the selected encoder and retain a</p>
+<p>stable ID beside each normalized float32 vector. Online, encode only the</p>
+<p>product phrase with the same encoder and preprocessing; the Java encoder</p>
+<p>mean-pools and normalizes its output and has a 256-token limit. The resulting</p>
+<p>vector is compared with the indexed product vectors. If the checkpoint,</p>
+<p>tokenization, text preparation, dimension, or row mapping differs, rebuild or</p>
+<p>reject the release rather than silently compare incompatible vectors.</p>
+<p>Title-derived synthetic queries overlap their targets and can create false</p>
+<p>in-batch negatives for related products. The recipe is not proof of a relevance</p>
+<p>gain: evaluate on independently judged, held-out query/product pairs, include</p>
+<p>hard negatives, prevent product-family leakage, and compare with lexical and</p>
+<p>previous-model baselines. Measure candidate recall and final ranking separately;</p>
+<p>evaluate fitment against application evidence independently.</p>
+<h3>Terminology SLM configuration and data</h3>
+<p>The terminology service&#x27;s default model setting is <code>qwen2.5:3b</code>; without a</p>
+<p>configured model endpoint it uses deterministic catalog-only matching. A</p>
+<p>checked-in deployment example instead configures <code>llama3.2:latest</code>. These are</p>
+<p>configuration examples, not proof of the currently loaded model or its</p>
+<p>training lineage. A mutable tag is not an immutable model identity: pin and</p>
+<p>verify the actual model digest, tokenizer, serving configuration, and policy</p>
+<p>before a controlled release.</p>
+<p>The bundled terminology examples are a small synthetic and source-checked</p>
+<p>alias starter, not a complete industry dataset or evidence of model training.</p>
+<p>The exporter prepares supervised examples; it does not train the SLM. At</p>
+<p>inference the service can propose ranked terms and correction spans from the</p>
+<p>supplied lexicon; the API validates proposals before use. For example, `break</p>
+<p>pads<code> may become </code>brake pads<code>, while </code>dog bone` may require a clarification.</p>
+<p>Protect exact identifiers and vehicle spans. An eligible request first runs a</p>
+<p>search and then may synchronously invoke the optional SLM; an accepted rewrite</p>
+<p>can require a second pass. This separation is important for latency and for</p>
+<p>distinguishing a language proposal from authoritative catalog evidence.</p>
+<h2>Index-building specification: data and segregation</h2>
+<figure><img src="images/blog-index-segregation.svg" alt="Separate product vector, vehicle eligibility, and payload structures feeding the search API."><figcaption>Separate product vector, vehicle eligibility, and payload structures feeding the search API.</figcaption></figure>
+<p>The conceptual entities above are the <strong>input contract</strong>. No actual provider,</p>
+<p>source files, ingestion connector, or data source is specified here. An</p>
+<p>implementation should first establish a coherent, validated snapshot with</p>
+<p>stable product and variant identities, product text and filter attributes,</p>
+<p>vehicle family and configuration identities, and direct application links.</p>
+<p>If source extracts are not point-in-time consistent, resolve that limitation</p>
+<p>or record and validate the cross-entity consistency before publication.</p>
+<table><thead><tr><th>Structure</th><th>Data used to build it</th><th>Lookup / role at request time</th></tr></thead>
+<tbody><tr><td>Product snapshot and row mapping</td><td>Product/variant IDs, catalog payloads, and stable product order.</td><td>Hydrate response records and map each vector row back to its intended product.</td></tr><tr><td>Shared semantic index</td><td>Normalized product vectors generated from product title, description, brand and category with the pinned encoder; corresponding product IDs.</td><td>A single Lucene HNSW inner-product index supplies bounded approximate candidates. This trial does not build a separate vector index per vehicle.</td></tr><tr><td>Vehicle/configuration and application lookup</td><td>Base vehicle, configuration-to-family links, and product/variant-to-configuration applications.</td><td>Resolve a family, validate a supplied exact configuration, and check direct product or variant application evidence.</td></tr><tr><td>Vehicle candidate structure</td><td>The application links projected through configuration-to-family mappings and aligned vector row IDs.</td><td>A compressed sparse row layout maps a vehicle-family ID to an offset range of allowed vector rows; it narrows candidates without embedding the vehicle.</td></tr><tr><td>Identifier and lexical structures</td><td>Normalized SKU/part identifiers and searchable product text, aligned to product identities.</td><td>Support exact-identifier protection and lexical evidence alongside semantic candidate retrieval and ranking.</td></tr><tr><td>Ranking and response projections</td><td>Row-aligned product text/features, ranking policy, price, attributes and catalog fields.</td><td>Score, group, filter and hydrate eligible candidates; facets and totals in the Java path are approximate over its candidate window.</td></tr></tbody>
+</table>
+<p>The repository also builds a separate facet-group artifact for its publication</p>
+<p>workflow and can generate filter projections or attribute postings. The Java</p>
+<p>search path computes its facets from the bounded candidate window and does not</p>
+<p>use those optional filter projections/postings; do not assume every published</p>
+<p>artifact is consulted by every runtime.</p>
+<h3>Build sequence and invariants</h3>
+<ol><li>Validate unique and stable IDs, configuration-to-family relationships,</li></ol>
+<p>   product/variant application references, required product text, and field</p>
+<p>   types. Define how missing, duplicated, stale, and restricted applications</p>
+<p>   are handled; do not convert absent data into positive fitment.</p>
+<ol><li>Select and pin the encoder; generate product text consistently and encode</li></ol>
+<p>   products in stable order. Store each ID and vector together in the same</p>
+<p>   ordering. Check count, dimension, finiteness, normalization, uniqueness,</p>
+<p>   and model identity.</p>
+<ol><li>Build the shared HNSW index, preserving the source vector row for each</li></ol>
+<p>   indexed entry. Build configuration, application, identifier and vehicle</p>
+<p>   CSR structures from the <strong>same snapshot and row mapping</strong>; build ranking and</p>
+<p>   payload projections against that ordering.</p>
+<ol><li>Validate that every CSR offset is monotonic and in bounds, every row refers</li></ol>
+<p>   to an existing product vector, and every application used for an exact-fit</p>
+<p>   claim belongs to the actual returned product or variant. Verify index</p>
+<p>   metadata, counts, dimensions, and snapshot/index parent identity. Java</p>
+<p>   validates the Lucene commit&#x27;s source fingerprint; the Python materializer</p>
+<p>   alone does not independently inspect Lucene vector content.</p>
+<ol><li>Publish the release immutably with generation-pinned objects and independent</li></ol>
+<p>   trusted hashes. Bind snapshot, index, vector-producing encoder, and policy</p>
+<p>   together; validate trusted builder provenance, not just self-reported</p>
+<p>   metadata. Make the new release visible only after validation.</p>
+<p>For illustration, a release descriptor could record <code>release_id</code>,</p>
+<p><code>snapshot_digest</code>, <code>index_digest</code>, <code>encoder_digest</code>, <code>vector_dimension</code>,</p>
+<p><code>row_count</code>, <code>policy_digest</code>, and <code>builder_attestation</code>. These are conceptual</p>
+<p>fields, not a claim that a single physical file with this exact schema exists.</p>
+<p>Keep old releases available for rollback and compatible continuation cursors.</p>
+<h2>From request to results</h2>
+<figure><img src="images/blog-request-flow.svg" alt="Sequential component flow from request parsing through vehicle scoping, vector retrieval, filtering, scoring, pagination, and fitment labeling."><figcaption>Sequential component flow from request parsing through vehicle scoping, vector retrieval, filtering, scoring, pagination, and fitment labeling.</figcaption></figure>
+<p>Consider <code>2020 Honda Civic brake pads</code>, optionally with a brand and price</p>
+<p>filter. The important detail is not just which components exist, but **the order</p>
+<p>in which their decisions interact**.</p>
+<h3>1. Parse the request and protect identifiers</h3>
+<p>The API keeps the original query and checks for exact identifiers such as SKU</p>
+<p>or part number before treating text as a vehicle. It resolves recognized</p>
+<p>year/make/model against the vehicle catalog and separates the remaining product</p>
+<p>phrase, <code>brake pads</code>. Vehicle qualifiers, such as engine, trim, submodel, and</p>
+<p>body style, are useful only when they can be resolved unambiguously using</p>
+<p>supported catalog data and resolver behavior. An interpretation hypothesis is</p>
+<p>not a validated configuration.</p>
+<p>The user interface does not have to ask the user to type an internal</p>
+<p>configuration ID. In the described implementation, however, free-text</p>
+<p>year/make/model resolves a vehicle family, and qualifiers do not themselves</p>
+<p>establish an exact configuration. An integration can supply an exact</p>
+<p>configuration through the API contract; it must belong to the resolved</p>
+<p>vehicle. Automatically resolving a unique configuration from customer-supplied</p>
+<p>qualifiers is a future enhancement, not a guarantee of this trial. Until such</p>
+<p>resolution is validated, the system must not invent an ID or claim an exact fit.</p>
+<h3>2. Interpret the product phrase, not vehicle compatibility</h3>
+<p>For eligible free-text searches, an optional terminology SLM may propose that</p>
+<p><code>break pads</code> means <code>brake pads</code>, or offer alternatives for an ambiguous phrase.</p>
+<p>The API accepts only validated catalog-backed terms and source-span</p>
+<p>replacements, subject to confidence and safety checks. It protects identifiers</p>
+<p>and vehicle spans. The original query remains visible, and <code>correctedQuery</code></p>
+<p>reports a correction only when it is actually used.</p>
+<p>The API first performs a search, then invokes the SLM on eligible requests. The</p>
+<p>current policy does not apply the same automatic SLM rewrite to suggestion</p>
+<p>or filtered requests. An accepted rewrite may trigger another search pass.</p>
+<p>Low-confidence, ambiguous, or invalid interpretations must not become</p>
+<p>unqualified corrections or fitment claims.</p>
+<p>There is a practical cost: when configured, the terminology call is</p>
+<p>synchronous on the eligible request path. A small non-production sequential</p>
+<p>probe observed about 8–9 seconds for SLM responses and about 9 seconds for</p>
+<p>vehicle-plus-product searches through a local port-forward. This is diagnostic,</p>
+<p>not a production benchmark or percentile guarantee. Measure end-to-end and</p>
+<p>per-stage latency under representative load, including queues and cold starts,</p>
+<p>before setting an SLO; assess safe caching or a faster model without weakening</p>
+<p>interpretation safeguards.</p>
+<h3>3. Encode product language and retrieve candidates</h3>
+<p>The embedding service encodes the isolated product phrase, not the vehicle ID.</p>
+<p>Product vectors were generated offline using the **same pinned encoder</p>
+<p>release**. For normalized vectors, their dot product is a semantic similarity</p>
+<p>signal. In this implementation, the documented encoder produces</p>
+<p>384-dimensional vectors.</p>
+<p>The vector index uses Lucene HNSW approximate nearest-neighbor search rather</p>
+<p>than scanning every product vector at request time. Its result is a bounded</p>
+<p>candidate set. Exact identifier matches can contribute candidates too, subject</p>
+<p>to vehicle scope. A relevant product omitted during approximate retrieval</p>
+<p>cannot be recovered by a later ranking or pagination step.</p>
+<h3>4. Apply vehicle scope and other hard constraints</h3>
+<p>The vehicle index maps a base vehicle to eligible product-vector rows using a</p>
+<p>compact, compressed sparse row (CSR) structure. Think of it as an offset</p>
+<p>array plus a contiguous row array: looking up a vehicle yields a range of</p>
+<p>candidate rows without joining the entire catalog on every request.</p>
+<p>Configuration lookups and direct product/variant application links provide</p>
+<p>additional checks. Brand, category, price, and other supported attributes are</p>
+<p>filters, not score bonuses.</p>
+<p>An explicit configuration is strict: a config that does not belong to the</p>
+<p>resolved vehicle is rejected; a valid exact scope with no matches does not</p>
+<p>silently become a catalog-wide search. The implementation can perform a</p>
+<p>bounded, disclosed fallback for an empty automatically resolved vehicle-family</p>
+<p>search. Fallback results must not be presented as confirmed fits.</p>
+<h3>5. Rank only eligible products</h3>
+<p>The current ranker is a transparent linear combination:</p>
+<pre><code class="language-text">relevance = semantic_weight × semantic_similarity
+          + lexical_weight  × lexical_relevance
+          + event_feature_terms</code></pre>
+<p>Lexical relevance rewards matching product text and identifiers; semantic</p>
+<p>similarity helps when query language differs from catalog text. The current</p>
+<p>event-feature weights are zero: clicks, carts, and purchases are <strong>not</strong> an</p>
+<p>active learned ranking signal in the described release. Products and variants</p>
+<p>are grouped and ordered after eligibility checks. A high score cannot turn an</p>
+<p>ineligible application into a fit.</p>
+<p>This distinction also answers a common modeling question. A bi-encoder is a</p>
+<p>reasonable candidate-retrieval component and a source of semantic features,</p>
+<p>but it is <strong>not</strong> a separately trained cross-encoder reranker or a fitment</p>
+<p>model. Its usefulness must be demonstrated against a lexical baseline and the</p>
+<p>starting encoder on judged customer queries.</p>
+<h2>Fitment is an evidence contract</h2>
+<table><thead><tr><th>Status</th><th>Meaning in this design</th><th>What it does <strong>not</strong> mean</th></tr></thead>
+<tbody><tr><td><code>UNKNOWN</code></td><td>No reliable vehicle scope or insufficient application evidence, including catalog-wide results or dropped scope.</td><td>The part definitely does not fit.</td></tr><tr><td><code>MAY_FIT</code></td><td>The resolved year/make/model identifies a family, but an exact configuration has not been established. Ask for more details.</td><td>The part is verified for a particular engine or trim.</td></tr><tr><td><code>FITS</code></td><td>An exact catalog configuration is selected/resolved, belongs to the vehicle, and the returned product or selected variant has a direct application link to it.</td><td>An independent physical fitment, restriction, safety, warranty, or installation guarantee.</td></tr></tbody>
+</table>
+<p>A parent or sibling variant&#x27;s application link is not enough to assert</p>
+<p><code>FITS</code> for the returned item. For an exact-config request with no eligible</p>
+<p>application, return no matching products rather than broadening silently.</p>
+<p><code>fitment_verified</code> is true only when every returned product meets the</p>
+<p>implementation&#x27;s catalog-link rule; it should not be read as a physical</p>
+<p>compatibility certification. In practice, application notes, position,</p>
+<p>restrictions, catalog quality, and downstream verification still matter.</p>
+<h2>Pagination, totals, and facets</h2>
+<p>In indexed-only mode, the API retrieves a candidate window, validates and</p>
+<p>filters it, scores and groups eligible products, then sorts the result groups</p>
+<p>before slicing the first page. The documented trial limits this indexed</p>
+<p>window to at most 100 distinct vector candidates. Consequently:</p>
+<ul><li><code>totalSize</code> and facet counts describe the processed candidate window and can</li></ul>
+<p>  be approximate, not exhaustive catalog counts.</p>
+<ul><li>Filters are hard constraints within the processed candidates, but they</li></ul>
+<p>  cannot recover matching products that approximate retrieval omitted.</p>
+<ul><li>A continuation token resumes the same ranked window; it is not a request for</li></ul>
+<p>  a fresh ANN search. It binds the request and release, is signed, and has a</p>
+<p>  limited lifetime. Query, vehicle, filters, facets, and page size must remain</p>
+<p>  consistent.</p>
+<ul><li>Paging through the entire window does not guarantee that all matching</li></ul>
+<p>  catalog products have been found.</p>
+<p>These are design trade-offs, not just UI details. Measure candidate recall,</p>
+<p>filter selectivity, facet accuracy, and latency with representative workloads.</p>
+<h2>An illustrative API request</h2>
+<p>The endpoint and vehicle reference below are fictitious. This example follows</p>
+<p>the application-facing request shape; it is not a managed commerce API</p>
+<p>contract. The UI can send vehicle text directly, while an integration that</p>
+<p>already has a resolved exact configuration can provide the vehicle refinement.</p>
+<pre><code class="language-http">POST https://search.example.com/products/search
+Content-Type: application/json</code></pre>
+<pre><code class="language-json">{
+  &quot;query&quot;: {&quot;text&quot;: &quot;brake pads&quot;, &quot;maxRows&quot;: 10},
+  &quot;refinement&quot;: {
+    &quot;vehicle&quot;: {
+      &quot;vehicleSpec&quot;: &quot;https://catalog.example.com/vehicles?baseVehicle=VEHICLE-DEMO-1&quot;,
+      &quot;vehicleConfigId&quot;: &quot;CONFIG-DEMO-1&quot;,
+      &quot;type&quot;: &quot;vehicle&quot;
+    }
+  },
+  &quot;filter&quot;: &quot;price: IN(*,50)&quot;,
+  &quot;facetFilters&quot;: [{&quot;key&quot;: &quot;brands&quot;, &quot;values&quot;: [&quot;Example Parts&quot;]}]
+}</code></pre>
+<p>For family-only search, omit the exact configuration and provide supported</p>
+<p>year/make/model context. A valid exact configuration with a direct application</p>
+<p>link may produce <code>FITS</code> under the catalog contract; family-only results remain</p>
+<p><code>MAY_FIT</code>. A product-only search has <code>UNKNOWN</code> fitment. In all cases, preserve</p>
+<p>the original query, interpretation, approximation notices, and any relevant</p>
+<p>product application restrictions.</p>
+<h2>OpenAPI specification: product search</h2>
+<p>The following <strong>OpenAPI 3.0.3</strong> contract documents the Java search endpoint</p>
+<p>described in this article. Copy the complete YAML block into an OpenAPI-aware</p>
+<p>editor to render interactive documentation. The server and examples are</p>
+<p>fictional; authentication and gateway policy depend on the deployment and</p>
+<p>must be specified by its operator. The browser UI uses a proxy path</p>
+<p><code>/api/products/search</code>, while this contract describes the backend&#x27;s</p>
+<p><code>/products/search</code> endpoint. This is not a Google Retail API contract.</p>
+<p>The definition describes the supported request shape and principal response</p>
+<p>fields; catalog-derived product values may be arbitrary JSON or null. Unknown</p>
+<p>product fields are permitted for compatibility. Search engines and releases</p>
+<p>can differ: consult the running service&#x27;s generated <code>/v3/api-docs</code> and Swagger</p>
+<p>UI at <code>/swagger-ui/index.html</code> for the deployed version. Neither this</p>
+<p>illustrative specification nor the examples guarantee catalog availability,</p>
+<p>physical fitment, or a particular result count.</p>
+<pre><code class="language-yaml">openapi: 3.0.3
+info:
+  title: Automotive Product Search API
+  version: &quot;1.0&quot;
+  description: Illustrative contract for the trial Java search adapter.
+servers:
+  - url: https://search.example.com
+paths:
+  /products/search:
+    get:
+      operationId: searchProductsGet
+      summary: Search using a query string
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 200}
+          description: Must contain at least one ASCII letter or digit.
+        - in: query
+          name: limit
+          schema: {type: integer, minimum: 1, maximum: 200, default: 10}
+        - in: query
+          name: offset
+          schema: {type: integer, minimum: 0, maximum: 10000, default: 0}
+        - in: query
+          name: pageToken
+          schema: {type: string, minLength: 1, maxLength: 8192}
+          description: Opaque token for the same query and release.
+      responses:
+        &quot;200&quot;:
+          $ref: &quot;#/components/responses/SearchSuccess&quot;
+        &quot;422&quot;:
+          $ref: &quot;#/components/responses/InvalidSearch&quot;
+        &quot;503&quot;:
+          $ref: &quot;#/components/responses/Unavailable&quot;
+    post:
+      operationId: searchProductsPost
+      summary: Search with vehicle, filters, and facets
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: &quot;#/components/schemas/SearchRequest&quot;
+            example:
+              query:
+                text: 2020 Honda Civic brake pads
+                maxRows: 10
+              filter: &quot;price: IN(*,50)&quot;
+              facetFilters:
+                - key: attributes.position
+                  values: [Front]
+              facetSpecs:
+                - facetKey:
+                    key: price
+                    intervals:
+                      - {minimum: 0, maximum: 50}
+      responses:
+        &quot;200&quot;:
+          $ref: &quot;#/components/responses/SearchSuccess&quot;
+        &quot;422&quot;:
+          $ref: &quot;#/components/responses/InvalidSearch&quot;
+        &quot;503&quot;:
+          $ref: &quot;#/components/responses/Unavailable&quot;
+components:
+  responses:
+    SearchSuccess:
+      description: Search result; totals and facets can be approximate.
+      content:
+        application/json:
+          schema:
+            $ref: &quot;#/components/schemas/SearchResponse&quot;
+          example:
+            query: 2020 Honda Civic brake pads
+            vehicle_scope: 2020 Honda Civic
+            vehicle_resolution_error: null
+            fitment_verified: false
+            fitment_status: MAY_FIT
+            notice: Vehicle family only; exact fitment is not verified.
+            totalSize: 1
+            totalSizeIsApproximate: true
+            facetsAreApproximate: true
+            rowOffset: 0
+            snapshot_product_count: 100
+            snapshot_truncated: false
+            facets:
+              - key: attributes.position
+                values:
+                  - {value: Front, count: 1}
+            products:
+              - id: DEMO-100
+                title: Example brake pad set
+                brandName: Example Parts
+                position: Front
+                priceInfo: {price: 39.99, currencyCode: USD}
+                fitment_status: MAY_FIT
+            query_interpretation:
+              message: Vehicle family recognized; exact fitment is not verified.
+              interpreted_attributes:
+                vehicle: 2020 Honda Civic
+                product_query: brake pads
+              alternate_searches: []
+    InvalidSearch:
+      description: Invalid request, filter, vehicle selection, or continuation token.
+      content:
+        application/json:
+          schema:
+            $ref: &quot;#/components/schemas/ErrorResponse&quot;
+          examples:
+            searchError:
+              value: {detail: &quot;Invalid search request&quot;}
+            validationError:
+              value:
+                detail:
+                  - type: missing
+                    loc: [body, query, text]
+                    msg: Field required
+                    input: null
+    Unavailable:
+      description: Search dependency unavailable or capacity exceeded.
+      headers:
+        Retry-After:
+          description: Present on capacity exhaustion; normally 1 second.
+          schema: {type: string}
+      content:
+        application/json:
+          schema:
+            $ref: &quot;#/components/schemas/ErrorResponse&quot;
+          example: {detail: Search capacity exceeded}
+  schemas:
+    SearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          $ref: &quot;#/components/schemas/SearchQuery&quot;
+        refinement:
+          $ref: &quot;#/components/schemas/Refinement&quot;
+        filter:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: Supply here or in query.filter, not both.
+        facetFilters:
+          type: array
+          maxItems: 50
+          items:
+            $ref: &quot;#/components/schemas/FacetFilter&quot;
+        facetSpecs:
+          type: array
+          maxItems: 50
+          items:
+            $ref: &quot;#/components/schemas/FacetSpec&quot;
+    SearchQuery:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Must contain at least one ASCII letter or digit.
+        maxRows: {type: integer, minimum: 1, maximum: 200, default: 10}
+        rowOffset: {type: integer, minimum: 0, maximum: 10000, default: 0}
+        summarizedLimit: {type: integer, minimum: 1, maximum: 1000, default: 100}
+        pageToken: {type: string, minLength: 1, maxLength: 8192}
+        filter: {type: string, minLength: 1, maxLength: 4096}
+        storeNum: {type: string}
+        customerType: {type: string}
+        channel: {type: string}
+        companyCode: {type: string}
+        spellCheckApplied: {type: string}
+        customerNumber: {type: string}
+      description: Store and customer context fields are accepted but do not constrain search.
+    Refinement:
+      type: object
+      properties:
+        vehicle:
+          type: object
+          properties:
+            vehicleSpec:
+              type: string
+              description: Vehicle reference containing a baseVehicle identifier.
+              example: &quot;https://catalog.example.com/vehicles?baseVehicle=12345&quot;
+            vehicleConfigId:
+              type: string
+              minLength: 1
+              maxLength: 128
+              description: Exact catalog configuration; must belong to the resolved vehicle.
+            type: {type: string, default: vehicle}
+    FacetFilter:
+      type: object
+      additionalProperties: false
+      required: [key, values]
+      properties:
+        key: {type: string, minLength: 1, maxLength: 128}
+        values:
+          type: array
+          minItems: 1
+          maxItems: 256
+          items: {type: string}
+      description: Values for a key are ORed; different keys are ANDed. Use filter for price.
+    FacetSpec:
+      type: object
+      additionalProperties: false
+      required: [facetKey]
+      properties:
+        facetKey:
+          type: object
+          additionalProperties: false
+          required: [key, intervals]
+          properties:
+            key: {type: string, enum: [price]}
+            intervals:
+              type: array
+              minItems: 1
+              maxItems: 40
+              items:
+                $ref: &quot;#/components/schemas/PriceInterval&quot;
+    PriceInterval:
+      type: object
+      additionalProperties: false
+      description: Finite numbers; at most one lower and one upper bound, ordered.
+      properties:
+        minimum: {type: number}
+        exclusiveMinimum: {type: number}
+        maximum: {type: number}
+        exclusiveMaximum: {type: number}
+    SearchResponse:
+      type: object
+      properties:
+        query: {type: string}
+        correctedQuery:
+          type: string
+          description: Present only if a validated correction or interpretation was used.
+        vehicle_scope: {type: string, nullable: true}
+        vehicle_resolution_error: {type: string, nullable: true}
+        fitment_verified: {type: boolean}
+        fitment_status:
+          $ref: &quot;#/components/schemas/FitmentStatus&quot;
+        notice: {type: string, nullable: true}
+        totalSize: {type: integer, format: int64}
+        totalSizeIsApproximate: {type: boolean}
+        facetsAreApproximate: {type: boolean}
+        rowOffset: {type: integer}
+        nextPageToken: {type: string}
+        snapshot_product_count: {type: integer, format: int64}
+        snapshot_truncated: {type: boolean}
+        facets:
+          type: array
+          items:
+            $ref: &quot;#/components/schemas/Facet&quot;
+        products:
+          type: array
+          items:
+            $ref: &quot;#/components/schemas/Product&quot;
+        query_interpretation:
+          $ref: &quot;#/components/schemas/QueryInterpretation&quot;
+    FitmentStatus:
+      type: string
+      enum: [FITS, MAY_FIT, UNKNOWN]
+      description: Catalog evidence, not a physical compatibility guarantee.
+    Facet:
+      type: object
+      properties:
+        key: {type: string}
+        values:
+          type: array
+          items:
+            type: object
+            properties:
+              value: {type: string}
+              interval:
+                $ref: &quot;#/components/schemas/PriceInterval&quot;
+              count: {type: integer, format: int64}
+    QueryInterpretation:
+      type: object
+      properties:
+        message: {type: string}
+        interpreted_attributes:
+          type: object
+          additionalProperties: {type: string}
+        alternate_searches:
+          type: array
+          items: {type: string}
+    Product:
+      type: object
+      description: Catalog-sourced fields may be arbitrary JSON or null.
+      additionalProperties: true
+      properties:
+        id: {}
+        name: {}
+        title: {}
+        uri: {}
+        partNumber: {}
+        sku: {}
+        pla: {}
+        plaName: {}
+        brandName: {}
+        itemTypeCode: {}
+        qualityRatingCode: {}
+        qualityRatingDescription: {}
+        position: {}
+        mxpWasApplied: {type: boolean, nullable: true}
+        imageLinks:
+          type: array
+          nullable: true
+          items: {}
+        vpNotes:
+          type: array
+          nullable: true
+          items: {type: string}
+        attributes:
+          type: object
+          nullable: true
+          additionalProperties:
+            type: array
+            items: {type: string}
+        application:
+          type: object
+          nullable: true
+          properties:
+            fitmentStatus: {}
+            generalNotes:
+              type: array
+              nullable: true
+              items: {type: string}
+            perCarQty: {type: integer, nullable: true}
+        similarity: {type: number, format: double, nullable: true}
+        ranking_score: {type: number, format: double, nullable: true}
+        matching_vehicle_config_ids:
+          type: array
+          nullable: true
+          items: {type: string}
+        linked_vehicle_configs:
+          type: array
+          nullable: true
+          items: {}
+        fulfillmentInfo: {}
+        localInventories: {}
+        customFulfillmentPlaceIds: {}
+        priceInfo: {}
+        fitment_status:
+          $ref: &quot;#/components/schemas/FitmentStatus&quot;
+    ErrorResponse:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: object
+                properties:
+                  type: {type: string}
+                  loc:
+                    type: array
+                    items: {}
+                  msg: {type: string}
+                  input: {}
+                  ctx: {type: object, additionalProperties: true}</code></pre>
+<h3>Request and response semantics</h3>
+<ul><li><strong>Filtering:</strong> <code>facetFilters</code> combine values within a key with OR and</li></ul>
+<p>  different keys with AND. The <code>filter</code> expression supports <code>ANY</code> for brands,</p>
+<p>  categories and attributes, and <code>IN</code> for price. Price bounds are inclusive</p>
+<p>  at the lower end and exclusive at the upper end unless <code>i</code> or <code>e</code> is specified.</p>
+<p>  Malformed or unsupported constraints return 422 rather than being ignored.</p>
+<ul><li><strong>Vehicle scope:</strong> A supplied configuration must belong to the resolved</li></ul>
+<p>  vehicle. An exact application link can support <code>FITS</code>; family-only scope</p>
+<p>  yields <code>MAY_FIT</code>, while insufficient evidence yields <code>UNKNOWN</code>. Read the</p>
+<p>  notice and per-product status, especially if a family search falls back.</p>
+<ul><li><strong>Pagination:</strong> Indexed search uses a bounded candidate window, not a full</li></ul>
+<p>  catalog scan. A <code>nextPageToken</code> continues that window; retain the same query,</p>
+<p>  vehicle, filters, facet specifications, page size and summary settings.</p>
+<p>  Tokens expire and incompatible or invalid tokens return 422. Counts and</p>
+<p>  facets are approximate in this mode.</p>
+<ul><li><strong>Errors and optional fields:</strong> <code>detail</code> is a string for search errors and</li></ul>
+<p>  an array for request validation errors. The service can return 503 when</p>
+<p>  unavailable or overloaded; capacity exhaustion includes <code>Retry-After</code>.</p>
+<p>  Corrected text, pagination tokens, and interpretation are omitted when not</p>
+<p>  provided. Product payloads vary with the snapshot.</p>
+<h2>Conversational orchestration and an agentic evolution</h2>
+<p>The current UI calls its conversational helper a search agent, but its behavior</p>
+<p>is <strong>rule-based orchestration</strong>, not an autonomous planner. It maintains</p>
+<p>conversation and filter state, extracts supported refinements, invokes the</p>
+<p>search API, and displays interpretations, clarification choices, results, and</p>
+<p>fitment notices. Selecting an alternative issues a new search. The optional</p>
+<p>terminology SLM proposes product-language interpretations; it does not plan</p>
+<p>tool calls or determine fitment. The API remains responsible for validation,</p>
+<p>retrieval, filtering, and evidence-based fitment.</p>
+<h3>A proposed bounded agent</h3>
+<p>A future agentic layer could decide which permitted action to take next while</p>
+<p>retaining explicit state and deterministic authority boundaries. This is a</p>
+<p><strong>proposed design, not an implemented capability</strong>:</p>
+<table><thead><tr><th>Tool or state</th><th>Responsibility and boundary</th></tr></thead>
+<tbody><tr><td>Conversation state</td><td>Retain original text, interpreted product, vehicle evidence, chosen filters, unresolved questions, release identity, and pagination cursor. Preserve provenance and distinguish customer selections from model hypotheses.</td></tr><tr><td>Interpret and resolve</td><td>Propose product terms and vehicle candidates using approved services. A resolver returns supported identities or ambiguity, never an invented exact configuration.</td></tr><tr><td>Search and refine</td><td>Submit typed requests with validated filters to the existing search API; show the actual applied constraints, including an explicit no-results outcome.</td></tr><tr><td>Clarify</td><td>Ask a targeted question or offer catalog-backed alternatives when multiple meanings or configurations remain. A suggestion becomes a new search only after user selection.</td></tr><tr><td>Check evidence</td><td>Read API application evidence and notices; only the deterministic fitment contract can assign a status. Neither a model nor a plausible vehicle description proves fitment.</td></tr><tr><td>Continue</td><td>Use a cursor only with the same search parameters and release, and retain approximation notices across pages.</td></tr></tbody>
+</table>
+<p>For example, the agent could first identify a product phrase and tentative</p>
+<p>vehicle family, call the resolver, and either search within the supported scope</p>
+<p>or ask for clarification. It could then apply a user-confirmed filter, call the</p>
+<p>API again, and explain the returned evidence. If a tool fails, it should report</p>
+<p>the failure rather than manufacture results; if exact evidence is absent, it</p>
+<p>must not promote <code>MAY_FIT</code> or <code>UNKNOWN</code> to <code>FITS</code>.</p>
+<p>Practical controls include an allowlist of read-only tools, typed inputs and</p>
+<p>outputs, access scoped to the user&#x27;s permissions, bounded steps and retries,</p>
+<p>request deadlines, traceable decisions, and a latency budget. Model-generated</p>
+<p>text is untrusted input, not authorization or catalog evidence. Evaluation</p>
+<p>should measure wrong-filter applications, ambiguity handling, fitment-label</p>
+<p>integrity, and end-to-end latency—not just conversational fluency.</p>
+<h2>Live search scenarios</h2>
+<p>These are real UI searches against a non-production deployment on December 7,</p>
+<ol><li>Each search returned HTTP 200; counts are approximate and reflect that</li></ol>
+<p>release and candidate window, not a benchmark. Product cards, price</p>
+<p>distribution, unrelated facet groups or options, and a catalog identifier were</p>
+<p>hidden or redacted for publication; the conversation was expanded to reveal alternatives.</p>
+<p>The visible queries, selected filters, labels, and result messages are live</p>
+<p>observations. Data and model outputs may change between runs.</p>
+<h3>Product-only search</h3>
+<p><code>brake pads</code> returned approximately 46 catalog-wide results with <code>UNKNOWN</code></p>
+<p>fitment. Relevant product language alone says nothing about a particular vehicle.</p>
+<figure><img src="images/blog-live-product.png" alt="Live product-only brake-pad search with unknown fitment."><figcaption>Live product-only brake-pad search with unknown fitment.</figcaption></figure>
+<h3>Product, position, rating, and price</h3>
+<p>After searching <code>brake pads</code>, selecting <strong>Front</strong>, <strong>Better</strong>, and a maximum</p>
+<p>price of <strong>$50</strong> returned about 5 results, still <code>UNKNOWN</code>. The submitted</p>
+<p>request contained the Front position and Better quality-rating facets and</p>
+<p><code>price: IN(*,50)</code>. These are product constraints, not vehicle evidence.</p>
+<figure><img src="images/blog-live-product-filter.png" alt="Live product search with front position, Better quality rating, and a maximum price."><figcaption>Live product search with front position, Better quality rating, and a maximum price.</figcaption></figure>
+<h3>Vehicle and product</h3>
+<p><code>2020 Honda Civic brake pads</code> resolved the vehicle family and returned about 77</p>
+<p>results with <code>MAY_FIT</code>. Year, make, and model do not establish an exact vehicle</p>
+<p>configuration.</p>
+<figure><img src="images/blog-live-civic.png" alt="Live 2020 Honda Civic brake-pad search with MAY_FIT."><figcaption>Live 2020 Honda Civic brake-pad search with MAY_FIT.</figcaption></figure>
+<h3>Vehicle, position, rating, and price</h3>
+<p>For the same Civic query, selecting <strong>Front</strong>, <strong>Premium</strong> (the returned</p>
+<p>rating-4 facet), and a maximum of <strong>$50</strong> returned about 2 results. The actual</p>
+<p>request contained both facet filters and <code>price: IN(*,50)</code>; the vehicle status</p>
+<p>remained <code>MAY_FIT</code>.</p>
+<figure><img src="images/blog-live-civic-filter.png" alt="Live Civic search with front, Premium quality rating, and a maximum price."><figcaption>Live Civic search with front, Premium quality rating, and a maximum price.</figcaption></figure>
+<h3>Vehicle, rear position, and price range</h3>
+<p>For <code>2020 Honda Civic brake pads</code>, selecting <strong>Rear</strong> and <strong>$25–$75</strong> sent the</p>
+<p>Rear position facet and <code>price: IN(25,75)</code>. The UI showed approximately 20</p>
+<p>results with <code>MAY_FIT</code>. Position does not establish exact compatibility.</p>
+<figure><img src="images/blog-live-civic-rear.png" alt="Live Civic search with rear position and a 25 to 75 dollar range."><figcaption>Live Civic search with rear position and a 25 to 75 dollar range.</figcaption></figure>
+<h3>Ambiguous vehicle language</h3>
+<p><code>Touring brake pads</code> returned catalog-wide suggestions with <code>UNKNOWN</code> fitment,</p>
+<p>explained that Touring can describe several vehicles, and offered alternate</p>
+<p>searches. The suggestions reflect this release and may be incomplete; choosing</p>
+<p>one does not prove that a product fits.</p>
+<figure><img src="images/blog-live-touring.png" alt="Live ambiguous Touring search showing clarification and alternate vehicle searches."><figcaption>Live ambiguous Touring search showing clarification and alternate vehicle searches.</figcaption></figure>
+<h3>Ambiguous automotive terminology</h3>
+<p><code>dog bone</code> was interpreted as <strong>engine mount</strong>, with <strong>torque strut mount</strong></p>
+<p>offered as an alternative. The test returned approximately 51 catalog-wide</p>
+<p>results with <code>UNKNOWN</code> fitment. Interpretations can vary with model output and</p>
+<p>available catalog terms.</p>
+<figure><img src="images/blog-live-dog-bone.png" alt="Live dog bone search showing its interpretation and alternate terminology."><figcaption>Live dog bone search showing its interpretation and alternate terminology.</figcaption></figure>
+<h3>Compact vehicle query and spelling correction</h3>
+<p><code>2020Break Pads2.0lhatchbacksporthondacivic</code> was interpreted as brake pads for</p>
+<p>a <strong>2020 Honda Civic</strong> with requested <strong>2.0L</strong>, <strong>hatchback</strong>, and <strong>Sport</strong>;</p>
+<p>the product wording was corrected from <code>Break</code> to <code>brake</code>. About 77 results</p>
+<p>were shown with <code>MAY_FIT</code>, along with family-only, engine, body-style, and Sport</p>
+<p>alternate searches. The engine was recognized as requested text, but no</p>
+<p>engineBase ID was identified in the returned fitment notes; body style was not</p>
+<p>independently verified. No exact vehicle configuration was established.</p>
+<figure><img src="images/blog-live-compact-civic.png" alt="Live compact Civic search showing correction, qualifiers, uncertainty, and alternate searches."><figcaption>Live compact Civic search showing correction, qualifiers, uncertainty, and alternate searches.</figcaption></figure>
+<h3>Natural-language rating limitation</h3>
+<p><code>2026 Porsche 911 4 show quality rating brake pads</code> resolved the **2026 Porsche</p>
+<p>911** family and returned approximately 10 results with <code>MAY_FIT</code>. However,</p>
+<p>the request sent the full text with an empty <code>facetFilters</code> array: the words</p>
+<p>about quality rating were not converted into a rating filter. This is a</p>
+<p>limitation, not a successful rating-filter test. The separate Civic scenario</p>
+<p>above demonstrates an actual rating selection through the UI.</p>
+<figure><img src="images/blog-live-porsche.png" alt="Live Porsche search showing the unfiltered natural-language rating request."><figcaption>Live Porsche search showing the unfiltered natural-language rating request.</figcaption></figure>
+<h3>Porsche search with a Worldpac brand filter</h3>
+<p>The query <code>2026 Porsche 911 filter by brands Worldpac brake pads</code> resolved the</p>
+<p>vehicle family, but the initial request sent no brand facet: `brands Worldpac</p>
+<p>brake pads` remained in the search text. The initial result was approximately</p>
+<p>20 matches. After manually selecting <strong>Worldpac</strong> and applying the filter, the</p>
+<p>request included <code>{&quot;key&quot;:&quot;brands&quot;,&quot;values&quot;:[&quot;Worldpac&quot;]}</code> and returned about</p>
+<p>15 matches with <code>MAY_FIT</code>. The screenshot shows the selected filter; other</p>
+<p>brand options and product cards are hidden. The brand filter does not verify</p>
+<p>an exact vehicle configuration or physical fitment.</p>
+<figure><img src="images/blog-live-porsche-worldpac.png" alt="Live Porsche search with Worldpac manually selected as a brand filter and MAY_FIT status."><figcaption>Live Porsche search with Worldpac manually selected as a brand filter and MAY_FIT status.</figcaption></figure>
+<h3>Additional acceptance scenarios</h3>
+<table><thead><tr><th>Scenario</th><th>Expected check</th></tr></thead>
+<tbody><tr><td>Exact SKU or part number</td><td>Preserve the identifier; do not reinterpret it as a vehicle or rewrite it as a spelling correction.</td></tr><tr><td><code>break pads</code>, no filters</td><td>If a high-confidence, validated catalog-backed correction is accepted and returns results, show the correction while preserving the original query.</td></tr><tr><td>Ambiguous terminology</td><td>Explain the leading interpretation and offer validated alternatives when available; do not present alternatives as fitment proof.</td></tr><tr><td>Explicit exact configuration with direct application</td><td>Only a resolved vehicle, a supplied valid configuration, and a direct link on the returned product or selected variant can support <code>FITS</code> in this trial.</td></tr><tr><td>Wrong configuration or no linked product</td><td>Reject a configuration outside the resolved vehicle; return an empty exact-scope result when there are no eligible products.</td></tr><tr><td>Next page</td><td>Reuse the valid continuation token with identical request parameters and release; disclose approximate totals.</td></tr><tr><td>Configured model/service unavailable</td><td>Surface an appropriate error rather than fabricate an interpretation or silently claim fitment.</td></tr></tbody>
+</table>
+<h2>Building and maintaining the release</h2>
+<p>The offline pipeline has two distinct data paths:</p>
+<ol><li>Build product-language examples and train or select an encoder. The</li></ol>
+<p>   documented trial recipe derives synthetic queries from product titles and</p>
+<p>   uses catalog text as positive targets, with in-batch negatives. It is a</p>
+<p>   baseline, not evidence of improved customer relevance. Encode catalog</p>
+<p>   products using the selected model and build the vector index and row mapping.</p>
+<ol><li>Independently build vehicle/configuration lookups and product-application</li></ol>
+<p>   mappings. These structured links—not encoder training—support vehicle</p>
+<p>   eligibility and fitment evidence.</p>
+<p>Publish a matched release: catalog snapshot, model identity, vectors, row IDs,</p>
+<p>Lucene index, vehicle mappings, ranking policy, and manifests. Verify counts,</p>
+<p>dimensions, row alignment, hashes, and the binding between encoder and vector</p>
+<p>generation. Serve a pinned release read-only, with readiness checks, canary</p>
+<p>validation, and a rollback path.</p>
+<p>For illustration only, a deployment might call its project</p>
+<p><code>example-search-project</code>, its bucket <code>gs://example-search-artifacts</code>, and a</p>
+<p>release object <code>gs://example-search-artifacts/releases/demo-v1/release.json</code>.</p>
+<p>These names are placeholders, not actual infrastructure or source locations.</p>
+<h2>Deployment and scalability specification</h2>
+<figure><img src="images/blog-scalable-deployment.svg" alt="Illustrative deployment with a protected front door, replicated search APIs, separate model services, and pinned release materialization."><figcaption>Illustrative deployment with a protected front door, replicated search APIs, separate model services, and pinned release materialization.</figcaption></figure>
+<p>The trial separates the Java search API, embedding workload, and private</p>
+<p>terminology service. The UI is reached through a protected front door. The API</p>
+<p>loads and searches its own local, read-only index; it is <strong>not</strong> a thin client</p>
+<p>of a separately deployed index server. The diagram shows an illustrative</p>
+<p>replicated topology, not a claim that autoscaling, sharding, or a particular</p>
+<p>capacity is already enabled. The model service and API can be deployed</p>
+<p>separately so each can be scaled according to its own workload.</p>
+<h3>Deployable boundaries</h3>
+<table><thead><tr><th>Workload</th><th>Deployable responsibility</th><th>Scale and isolation considerations</th></tr></thead>
+<tbody><tr><td>Protected UI / edge</td><td>Authenticate users and route requests to the UI and private API.</td><td>Scale independently for connections and UI traffic; do not make the internal API or model endpoints public by accident.</td></tr><tr><td>Search API replicas</td><td>Parse and resolve, read the local release, perform HNSW retrieval and structured filtering, rank, paginate, and return fitment evidence.</td><td>Each replica needs memory, local storage, startup time, and I/O for a complete compatible index. Adding replicas replicates the index; it is not index sharding.</td></tr><tr><td>Embedding replicas</td><td>Host the pinned sentence encoder and return a vector for the product phrase.</td><td>Independently scale compute and concurrency; keep encoder identity aligned with every calling API release. Account for model memory and initialization.</td></tr><tr><td>Terminology replicas</td><td>Optional private service proposes corrections and clarifications on eligible requests.</td><td>Scale and set concurrency separately; inference is synchronous and may dominate latency. Overload or failure must not fabricate a successful correction or fitment claim.</td></tr><tr><td>Artifact build and storage</td><td>Build and publish immutable snapshot, model, indexes, manifests, and reviewed policy.</td><td>An offline job, not a request-serving path. Restrict publish permissions; serving identities need only the access required to read their pinned release.</td></tr></tbody>
+</table>
+<p>An alternate single-pod arrangement puts the model beside the API and scales</p>
+<p>both together. A separate-pod example is experimental: its model and API pods</p>
+<p>independently materialize the pinned artifacts, so separating them does not</p>
+<p>currently eliminate the model pod&#x27;s artifact download or storage cost. That</p>
+<p>example requires authenticated remote-model configuration and target-cluster</p>
+<p>validation before it is usable. Choose the topology based on measured latency,</p>
+<p>startup cost, resource utilization, and operational isolation.</p>
+<h3>Initialization, routing, and rollout</h3>
+<ol><li>Publish a matched snapshot, model, vector/index release, and separately</li></ol>
+<p>   reviewed correction policy. Obtain independent trusted pins for manifest</p>
+<p>   digests and object generations; never take the expected pin solely from the</p>
+<p>   object being verified.</p>
+<ol><li>An initializer materializes the pinned snapshot and index, checks sizes and</li></ol>
+<p>   hashes, and exposes the finished artifacts read-only. The API validates</p>
+<p>   index structure, row identity, snapshot/index bindings, and model identity.</p>
+<p>   A manifest is a consistency check, not by itself proof of a trusted build:</p>
+<p>   independently verify producer provenance and model/vector binding.</p>
+<ol><li>A replica becomes ready only after its artifacts and authenticated model</li></ol>
+<p>   path are verified. Configure startup, readiness, and liveness probes for</p>
+<p>   actual initialization and recovery behavior. Monitor service endpoints as</p>
+<p>   well as ready pods; readiness counts alone do not prove traffic reaches</p>
+<p>   every replica.</p>
+<ol><li>Route API replicas to compatible model replicas during rolling updates.</li></ol>
+<p>   Incompatible model/vector identities must fail closed, not silently use</p>
+<p>   another model. Keep cursor signing keys consistent for replicas handling the</p>
+<p>   same release. Route continuation requests to a compatible release or return</p>
+<p>   an explicit invalid/expired cursor; never reinterpret an old cursor against</p>
+<p>   different search state.</p>
+<ol><li>Canary the complete release using identifier, product, vehicle, filter,</li></ol>
+<p>   fitment, and pagination checks; compare relevance and latency before</p>
+<p>   promotion. Retain the previous compatible bundle and routing configuration</p>
+<p>   for rollback. Drain old replicas safely and monitor in-flight requests.</p>
+<p>Use private network policies, service identity, authenticated encrypted</p>
+<p>API-to-model transport, least-privilege storage access, protected signing keys,</p>
+<p>and artifact integrity checks. Configure real secrets through the platform&#x27;s</p>
+<p>secret manager, not in manifests or example source code. Define explicit</p>
+<p>timeouts, bounded concurrency and queues, overload responses, and retry budgets;</p>
+<p>avoid retrying expensive searches indiscriminately.</p>
+<h3>Capacity planning and operational signals</h3>
+<p>Start with measured per-replica peak memory including runtime, loaded index,</p>
+<p>model clients and caches; provision ephemeral or persistent storage for the</p>
+<p>download, staging, and mounted release. Measure startup and verification under</p>
+<p>parallel scale-out, because every new replica may fetch the full bundle. An</p>
+<p>initial approximation is <code>replicas × per-replica index footprint</code> for local</p>
+<p>index storage, plus build/staging headroom; API CPU and model CPU or accelerator</p>
+<p>needs must be measured independently.</p>
+<p>Load-test the entire authenticated path with representative query mixes:</p>
+<p>catalog-wide and vehicle-scoped requests, selective filters, exact identifiers,</p>
+<p>SLM rewrites, pagination, cold starts, overload, dependency loss, and rollouts.</p>
+<p>Track request rate, error and rejection rates, p50/p95/p99 latency, queue depth,</p>
+<p>API and model utilization, artifact materialization time, cache behavior, and</p>
+<p>per-stage timing. Autoscale against validated utilization and saturation</p>
+<p>signals with a load-tested minimum and maximum, not a guessed throughput target.</p>
+<p>Monitor relevance and fitment-label quality separately from infrastructure</p>
+<p>health. No sizing or production SLO is asserted by the trial.</p>
+<h3>Does every catalog change require retraining?</h3>
+<p>No. <strong>Refreshing indexes and retraining a model are different decisions.</strong></p>
+<table><thead><tr><th>Change</th><th>Release action</th><th>Retrain?</th></tr></thead>
+<tbody><tr><td>Product additions/removals or indexed product text changes</td><td>Rebuild the selected catalog&#x27;s product vectors, row mappings and vector index with the pinned encoder; publish consistent artifacts.</td><td>Not automatically.</td></tr><tr><td>Vehicle/configuration or application links change</td><td>Rebuild and validate the corresponding lookup and eligibility mappings against the release.</td><td>No; these are structured fitment relationships.</td></tr><tr><td>Price, availability, or filter-only attributes change</td><td>Refresh affected catalog payloads and projections/indexes under the release contract.</td><td>Not solely for these fields.</td></tr><tr><td>New vocabulary or measured relevance degradation</td><td>Create representative judged examples, evaluate a challenger against the existing and lexical baselines, and compare quality and latency.</td><td>Consider it only if the challenger improves agreed evaluation gates.</td></tr><tr><td>New encoder selected</td><td>Re-encode the full selected catalog and rebuild the vector index and related release identities together.</td><td>Already chosen; never mix vector spaces.</td></tr></tbody>
+</table>
+<p>Title-derived synthetic pairs can overlap heavily with their targets and can</p>
+<p>mislabel similar variants as in-batch negatives. Before adopting a</p>
+<p>fine-tuned model, use held-out judged query/product pairs, keep related product</p>
+<p>families out of opposing splits, include difficult negatives, and measure</p>
+<p>Recall@K, MRR or nDCG by query type. Evaluate fitment separately against</p>
+<p>authoritative application evidence. Retraining cannot repair missing or</p>
+<p>incorrect vehicle links.</p>
+<h2>Out of scope and production considerations</h2>
+<p>No data provider, ingestion connector, catalog feed, licensed fitment</p>
+<p>standard, or source dataset is specified here. The conceptual schemas are</p>
+<p>the boundary of this article&#x27;s data description.</p>
+<p>Before a production launch, independently address source rights and</p>
+<p>provenance, catalog freshness, prices and stock, application restrictions,</p>
+<p>fitment quality evaluation, security and access control, model and artifact</p>
+<p>integrity, load and failure testing, latency budgets, monitoring, and</p>
+<p>operational ownership. The trial does not establish a service-level objective</p>
+<p>or demonstrate that the model improves relevance for all users.</p>
+<p>The central lesson is straightforward: **use ML to find and order relevant</p>
+<p>language; use validated structured data to decide what may be shown for a</p>
+<p>vehicle; and communicate the limits of that evidence.**</p></body></html>
